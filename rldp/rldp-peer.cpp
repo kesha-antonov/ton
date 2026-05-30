@@ -127,12 +127,12 @@ void RldpTransferReceiverImpl::receive_part(fec::FecType fec_type, td::uint32 pa
 
   if (!decoder_) {
     if (offset_ + fec_type.size() > total_size_) {
-      VLOG(RLDP_NOTICE) << "failed to create decoder: data size in fec type is too big";
+      VLOG(rldp, INFO) << "failed to create decoder: data size in fec type is too big";
       return;
     }
     auto D = fec_type.create_decoder();
     if (D.is_error()) {
-      VLOG(RLDP_WARNING) << "failed to create decoder: " << D.move_as_error();
+      VLOG(rldp, WARNING) << "failed to create decoder: " << D.move_as_error();
       return;
     }
     decoder_ = D.move_as_ok();
@@ -171,7 +171,7 @@ void RldpTransferReceiverImpl::receive_part(fec::FecType fec_type, td::uint32 pa
 }
 
 void RldpTransferReceiverImpl::abort(td::Status reason) {
-  VLOG(RLDP_NOTICE) << "aborted transfer receive: " << reason;
+  VLOG(rldp, INFO) << "aborted transfer receive: " << reason;
   promise_.set_error(reason.move_as_error_prefix(PSTRING() << "rldptransfer " << transfer_id_ << ": "));
   stop();
 }

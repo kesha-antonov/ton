@@ -23,6 +23,8 @@
 
 #include "rldp-in.hpp"
 
+DEFINE_LOG_CATEGORY(rldp, VERBOSITY_NAME(WARNING))
+
 namespace ton {
 
 namespace rldp {
@@ -102,7 +104,7 @@ void RldpIn::alarm_query(adnl::AdnlQueryId query_id, TransferId transfer_id) {
 void RldpIn::receive_message_part(adnl::AdnlNodeIdShort source, adnl::AdnlNodeIdShort local_id, td::BufferSlice data) {
   auto F = fetch_tl_object<ton_api::rldp_MessagePart>(std::move(data), true);
   if (F.is_error()) {
-    VLOG(RLDP_INFO) << "failed to parse rldp packet [" << source << "->" << local_id << "]: " << F.move_as_error();
+    VLOG(rldp, INFO) << "failed to parse rldp packet [" << source << "->" << local_id << "]: " << F.move_as_error();
     return;
   }
 
@@ -113,29 +115,29 @@ void RldpIn::process_message_part(adnl::AdnlNodeIdShort source, adnl::AdnlNodeId
                                   ton_api::rldp_messagePart &part) {
   auto F = fec::FecType::create(std::move(part.fec_type_));
   if (F.is_error()) {
-    VLOG(RLDP_NOTICE) << "received bad fec type: " << F.move_as_error();
+    VLOG(rldp, INFO) << "received bad fec type: " << F.move_as_error();
     return;
   }
   auto it = receivers_.find(part.transfer_id_);
   if (it == receivers_.end()) {
     if (part.part_ != 0) {
-      VLOG(RLDP_INFO) << "dropping new part";
+      VLOG(rldp, INFO) << "dropping new part";
       return;
     }
     if (static_cast<td::uint64>(part.total_size_) > global_mtu()) {
-      VLOG(RLDP_NOTICE) << "dropping too big rldp packet of size=" << part.total_size_ << " mtu=" << global_mtu();
+      VLOG(rldp, INFO) << "dropping too big rldp packet of size=" << part.total_size_ << " mtu=" << global_mtu();
       return;
     }
     auto ite = max_size_.find(part.transfer_id_);
     if (ite == max_size_.end()) {
       td::uint64 mtu = get_peer_mtu(local_id, source);
       if (static_cast<td::uint64>(part.total_size_) > mtu) {
-        VLOG(RLDP_DEBUG) << "dropping too big rldp packet of size=" << part.total_size_ << " default_mtu=" << mtu;
+        VLOG(rldp, DEBUG) << "dropping too big rldp packet of size=" << part.total_size_ << " default_mtu=" << mtu;
         return;
       }
     } else {
       if (static_cast<td::uint64>(part.total_size_) > ite->second) {
-        VLOG(RLDP_NOTICE) << "dropping too big rldp packet of size=" << part.total_size_ << " allowed=" << ite->second;
+        VLOG(rldp, INFO) << "dropping too big rldp packet of size=" << part.total_size_ << " allowed=" << ite->second;
         return;
       }
     }
@@ -148,7 +150,7 @@ void RldpIn::process_message_part(adnl::AdnlNodeIdShort source, adnl::AdnlNodeId
         [SelfId = actor_id(this), source, local_id, transfer_id = part.transfer_id_](td::Result<td::BufferSlice> R) {
           td::actor::send_closure(SelfId, &RldpIn::in_transfer_completed, transfer_id, R.is_ok());
           if (R.is_error()) {
-            VLOG(RLDP_INFO) << "failed to receive: " << R.move_as_error();
+            VLOG(rldp, INFO) << "failed to receive: " << R.move_as_error();
             return;
           }
           td::actor::send_closure(SelfId, &RldpIn::receive_message, source, local_id, transfer_id, R.move_as_ok());
@@ -183,7 +185,7 @@ void RldpIn::receive_message(adnl::AdnlNodeIdShort source, adnl::AdnlNodeIdShort
                              td::BufferSlice data) {
   auto F = fetch_tl_object<ton_api::rldp_Message>(std::move(data), true);
   if (F.is_error()) {
-    VLOG(RLDP_INFO) << "failed to parse rldp packet [" << source << "->" << local_id << "]: " << F.move_as_error();
+    VLOG(rldp, INFO) << "failed to parse rldp packet [" << source << "->" << local_id << "]: " << F.move_as_error();
     return;
   }
 
@@ -205,7 +207,7 @@ void RldpIn::process_message(adnl::AdnlNodeIdShort source, adnl::AdnlNodeIdShort
     if (R.is_ok()) {
       auto data = R.move_as_ok();
       if (data.size() > max_answer_size) {
-        VLOG(RLDP_NOTICE) << "rldp query failed: answer too big";
+        VLOG(rldp, INFO) << "rldp query failed: answer too big";
       } else {
         if (!timeout || td::Timestamp::in(60.0) < timeout) {
           timeout = td::Timestamp::in(60.0);
@@ -214,10 +216,10 @@ void RldpIn::process_message(adnl::AdnlNodeIdShort source, adnl::AdnlNodeIdShort
                                 transfer_id ^ TransferId::ones(), std::move(data));
       }
     } else {
-      VLOG(RLDP_NOTICE) << "rldp query failed: " << R.move_as_error();
+      VLOG(rldp, INFO) << "rldp query failed: " << R.move_as_error();
     }
   });
-  VLOG(RLDP_DEBUG) << "delivering rldp query";
+  VLOG(rldp, DEBUG) << "delivering rldp query";
   td::actor::send_closure(adnl_, &adnl::AdnlPeerTable::deliver_query, source, local_id, std::move(message.data_),
                           std::move(P));
 }
@@ -230,13 +232,14 @@ void RldpIn::process_message(adnl::AdnlNodeIdShort source, adnl::AdnlNodeIdShort
     queries_.erase(it);
     max_size_.erase(transfer_id);
   } else {
-    VLOG(RLDP_INFO) << "received answer to unknown query " << message.query_id_;
+    VLOG(rldp, INFO) << "received answer to unknown query " << message.query_id_;
   }
 }
 
 void RldpIn::transfer_completed(TransferId transfer_id) {
   senders_.erase(transfer_id);
-  VLOG(RLDP_DEBUG) << "rldp: completed transfer " << transfer_id << "; " << senders_.size() << " out transfer pending ";
+  VLOG(rldp, DEBUG) << "rldp: completed transfer " << transfer_id << "; " << senders_.size()
+                    << " out transfer pending ";
 }
 
 void RldpIn::in_transfer_completed(TransferId transfer_id, bool success) {
